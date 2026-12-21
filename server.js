@@ -1363,7 +1363,7 @@ async function buildRichPresence(client, payload, fallbackDevice, token = '', op
     payload._anchoredEnd = payload._anchoredStart + durationMs;
   }
   if (!hasProgress && !payload._anchoredStart) {
-    if (payload.timestampMode === 'now') {
+    if (!payload.timestampMode || payload.timestampMode === 'none' || payload.timestampMode === 'now') {
       payload._anchoredStart = now;
     } else if (payload.timestampMode === 'elapsed_1h') {
       payload._anchoredStart = now - 3600000;
@@ -1373,9 +1373,11 @@ async function buildRichPresence(client, payload, fallbackDevice, token = '', op
       } else {
         payload._anchoredStart = now;
       }
+    } else {
+      payload._anchoredStart = now;
     }
   }
-  if (payload.timestampMode && payload.timestampMode !== 'none' && payload._anchoredStart) {
+  if (payload._anchoredStart) {
     rpc.setStartTimestamp(payload._anchoredStart);
   }
   if (hasProgress && payload.timeStyle !== 'elapsed') {
@@ -3912,7 +3914,7 @@ async function startRotation(entry, payloads, everyMs) {
     const prevStart = entry.slots.game && entry.slots.game._anchoredStart;
     const p = { ...list[i % list.length] };
     i++;
-    if (prevStart && p.timestampMode !== 'none') p._anchoredStart = prevStart;
+    if (prevStart) p._anchoredStart = prevStart;
     else { delete p._anchoredStart; delete p._anchoredEnd; }
     entry.slots.game = p;
     entry.lastSlot = 'game';
@@ -4870,6 +4872,17 @@ async function syncFullDiscordPresence(entry, syncOpts = {}) {
 
   // Build every live activity at the same time. Images that are slow to prepare don't hold up going live:
   // presence is sent right away and updated again as soon as they are ready.
+  const syncNow = Date.now();
+  for (const [, p] of live) {
+    if (p && !p._anchoredStart && p.timestampMode !== 'progress') {
+      if (p.timestampMode === 'elapsed_1h') p._anchoredStart = syncNow - 3600000;
+      else if (p.timestampMode === 'custom' && p.customStartMins !== '' && !isNaN(p.customStartMins)) {
+        p._anchoredStart = syncNow - parseFloat(p.customStartMins) * 60 * 1000;
+      } else {
+        p._anchoredStart = syncNow;
+      }
+    }
+  }
   const results = await Promise.allSettled(live.map(([slot, payload]) =>
     buildRichPresence(entry.client, payload, entry.device, entry.token, {
       slot,
@@ -8333,13 +8346,15 @@ function oauthTimestamps(payload) {
     return out;
   }
   if (!payload._anchoredStart) {
-    if (payload.timestampMode === 'now') payload._anchoredStart = now;
+    if (!payload.timestampMode || payload.timestampMode === 'none' || payload.timestampMode === 'now') payload._anchoredStart = now;
     else if (payload.timestampMode === 'elapsed_1h') payload._anchoredStart = now - 3600 * 1000;
     else if (payload.timestampMode === 'custom' && payload.customStartMins !== '' && !isNaN(payload.customStartMins)) {
       payload._anchoredStart = now - parseFloat(payload.customStartMins) * 60 * 1000;
+    } else {
+      payload._anchoredStart = now;
     }
   }
-  if (payload.timestampMode && payload.timestampMode !== 'none' && payload._anchoredStart) out.start = payload._anchoredStart;
+  if (payload._anchoredStart) out.start = payload._anchoredStart;
   if (payload.timestampMode === 'custom' && payload.customEndMins !== '' && !isNaN(payload.customEndMins)) {
     if (!payload._anchoredEnd) payload._anchoredEnd = now + parseFloat(payload.customEndMins) * 60 * 1000;
     out.end = payload._anchoredEnd;
@@ -8785,6 +8800,20 @@ function manageOAuthTimer(entry) {
 }
 
 async function syncOAuthPresence(entry, syncOpts = {}) {
+  try {
+    const _oNow = Date.now();
+    for (const k of SLOT_NAMES) {
+      const p = entry.slots && entry.slots[k];
+      if (p && !p._anchoredStart && p.timestampMode !== 'progress') {
+        if (p.timestampMode === 'elapsed_1h') p._anchoredStart = _oNow - 3600000;
+        else if (p.timestampMode === 'custom' && p.customStartMins !== '' && !isNaN(p.customStartMins)) {
+          p._anchoredStart = _oNow - parseFloat(p.customStartMins) * 60 * 1000;
+        } else {
+          p._anchoredStart = _oNow;
+        }
+      }
+    }
+  } catch (e) {}
   const user = oauthUsers.get(entry.oauthUserId);
   if (!user) {
     entry.info.connected = false;
@@ -10537,6 +10566,29 @@ app.post('/set-rpc', async (req, res) => {
     entry.device = nextDevice;
     if (slot === 'game' && payload.dynamicAbout) {
       initDynamicGamePayload(payload);
+    }
+    // Guarantee every currently running RPC has a locked _anchoredStart so adding a new RPC never resets them
+    const anchorNow = Date.now();
+    for (const k of SLOT_NAMES) {
+      if (k === slot) continue;
+      const existing = entry.slots[k];
+      if (!existing) continue;
+      if (!existing._anchoredStart) {
+        if (existing.timestampMode === 'elapsed_1h') existing._anchoredStart = anchorNow - 3600000;
+        else if (existing.timestampMode === 'custom' && existing.customStartMins !== '' && !isNaN(existing.customStartMins)) {
+          existing._anchoredStart = anchorNow - parseFloat(existing.customStartMins) * 60 * 1000;
+        } else {
+          existing._anchoredStart = anchorNow;
+        }
+      }
+    }
+    if (!payload._anchoredStart && payload.timestampMode !== 'progress') {
+      if (payload.timestampMode === 'elapsed_1h') payload._anchoredStart = anchorNow - 3600000;
+      else if (payload.timestampMode === 'custom' && payload.customStartMins !== '' && !isNaN(payload.customStartMins)) {
+        payload._anchoredStart = anchorNow - parseFloat(payload.customStartMins) * 60 * 1000;
+      } else {
+        payload._anchoredStart = anchorNow;
+      }
     }
     entry.slots[slot] = payload;
     entry.lastSlot = slot;

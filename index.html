@@ -2123,7 +2123,6 @@
                 <div class="field-label">Timer</div>
                 <select id="custTimestampMode" onchange="toggleCustomTimeInputs(); onCustomInput();">
                   <option value="none">None</option>
-                  <option value="now">Elapsed (00:01)</option>
                   <option value="elapsed_1h">1 Hour Elapsed</option>
                   <option value="custom">Custom Minutes</option>
                 </select>
@@ -2746,7 +2745,6 @@
           <div class="field-label">Timer</div>
           <select id="modalTimestampMode" onchange="toggleModalTimeInputs()">
             <option value="none">None</option>
-            <option value="now">Elapsed (00:01)</option>
             <option value="elapsed_1h">1 Hour Elapsed</option>
             <option value="custom">Custom Minutes</option>
           </select>
@@ -5144,7 +5142,7 @@
         document.getElementById('modalPartyMax').value = currentActiveRPC.partyMax || '';
         document.getElementById('modalPartyId').value = currentActiveRPC.partyId || '';
         document.getElementById('modalPartySecret').value = currentActiveRPC.partySecret || '';
-        document.getElementById('modalTimestampMode').value = currentActiveRPC.timestampMode || 'none';
+        document.getElementById('modalTimestampMode').value = (!currentActiveRPC.timestampMode || currentActiveRPC.timestampMode === 'now') ? 'none' : currentActiveRPC.timestampMode;
         document.getElementById('modalStatusType').value = currentActiveRPC.statusType || 'online';
         document.getElementById('modalPlatform').value = currentActiveRPC.platform || 'desktop';
         document.getElementById('modalStartMins').value = currentActiveRPC.customStartMins || '';
@@ -5380,7 +5378,7 @@
       if (d.partyId !== undefined) document.getElementById('custPartyId').value = d.partyId;
       if (d.partySecret !== undefined) document.getElementById('custPartySecret').value = d.partySecret;
       if (d.timestampMode) {
-        document.getElementById('custTimestampMode').value = d.timestampMode;
+        document.getElementById('custTimestampMode').value = d.timestampMode === 'now' ? 'none' : d.timestampMode;
         toggleCustomTimeInputs();
       }
       if (d.customStartMins !== undefined) document.getElementById('custStartMins').value = d.customStartMins;
@@ -5449,7 +5447,7 @@
         ? SLOT_NAMES.find(k => activeSlotsState[k] && !String(activeSlotsState[k].appId || '').replace(/\D/g, '') && String(activeSlotsState[k].activityType || 'PLAYING').toUpperCase() === effectiveType)
         : null;
       const freeSlot = slotOrder.find(k => !activeSlotsState[k]);
-      const targetSlot = sameAppSlot || freeSlot || sameTypeSlot || 'game';
+      const targetSlot = freeSlot || sameAppSlot || sameTypeSlot || 'game';
 
       const payload = {
         slot: targetSlot,
@@ -5800,8 +5798,14 @@
         });
         const data = await res.json();
         if (data.success) {
-          if (only) activeSlotsState[only] = null;
-          else activeSlotsState = emptySlotsObj();
+          if (only) {
+            const stopped = activeSlotsState[only];
+            if (stopped) delete _clientSlotAnchors[`${only}:${String(stopped.appId || '')}:${String(stopped.name || '')}`];
+            activeSlotsState[only] = null;
+          } else {
+            for (const k of Object.keys(_clientSlotAnchors)) delete _clientSlotAnchors[k];
+            activeSlotsState = emptySlotsObj();
+          }
           if (only !== 'media') setRotationUI(null);
           currentActiveRPC = firstActiveSlot(activeSlotsState);
           setLocalJSON(STORAGE_KEYS.SLOTS, activeSlotsState);
@@ -5820,15 +5824,7 @@
       const countEl = document.getElementById('customRunningCount');
       const stopAllBtn = document.getElementById('customStopAllBtn');
       if (!listEl) return;
-      const rawActive = SLOT_NAMES.map((k, idx) => ({ key: k, num: idx + 1, p: activeSlotsState[k] })).filter(x => x.p);
-      const seenAppIds = new Set();
-      const activeList = rawActive.filter(({ p }) => {
-        const aid = String(p.appId || '').replace(/\D/g, '');
-        if (!aid) return true;
-        if (seenAppIds.has(aid)) return false;
-        seenAppIds.add(aid);
-        return true;
-      });
+      const activeList = SLOT_NAMES.map((k, idx) => ({ key: k, num: idx + 1, p: activeSlotsState[k] })).filter(x => x.p);
       const wrapEl = document.getElementById('customRunningWrap');
       if (wrapEl) wrapEl.classList.toggle('hidden', activeList.length < 2);
       if (countEl) countEl.textContent = `(${activeList.length}/5)`;
@@ -5895,7 +5891,7 @@
                 <div class="rpc-name">${escapeHtml(p.name || '')}</div>
                 ${p.details ? `<div class="rpc-line">${escapeHtml(p.details)}</div>` : ''}
                 ${p.state ? `<div class="rpc-line">${escapeHtml(p.state)}</div>` : ''}
-                ${(p.timestampMode && p.timestampMode !== 'none') ? `<div class="rpc-time" data-extra-time="${key}" data-ts-mode="${escapeHtml(p.timestampMode)}" data-ts-start="${Number(p._anchoredStart || p.startTimestamp || p.startedAt || 0) || (p.customStartMins !== '' && p.customStartMins !== undefined && !isNaN(p.customStartMins) ? Math.floor(Date.now() - parseFloat(p.customStartMins) * 60000) : Date.now())}" data-ts-end="${Number(p._anchoredEnd || p.endTimestamp || 0) || (p.customEndMins !== '' && p.customEndMins !== undefined && !isNaN(p.customEndMins) ? Math.floor(Date.now() + parseFloat(p.customEndMins) * 60000) : 0)}"></div>` : ''}
+                <div class="rpc-time" data-extra-time="${key}" data-ts-mode="${escapeHtml(p.timestampMode || 'none')}" data-ts-start="${getStableStartAt(key, p, Date.now())}" data-ts-end="${Number(p._anchoredEnd || p.endTimestamp || 0) || (p.customEndMins !== '' && p.customEndMins !== undefined && !isNaN(p.customEndMins) ? Math.floor(Date.now() + parseFloat(p.customEndMins) * 60000) : 0)}"></div>
               </div>
             </div>
           </div>
@@ -5925,6 +5921,24 @@
       if (!_extraTimerId) _extraTimerId = setInterval(tickExtraPreviewClocks, 1000);
     }
 
+    const _clientSlotAnchors = {};
+    function getStableStartAt(slotKey, p, nowMs) {
+      const k = `${slotKey || 'game'}:${String(p?.appId || '')}:${String(p?.name || '')}`;
+      const serverStart = Number(p?._anchoredStart || p?.startTimestamp || p?.startedAt || 0);
+      if (serverStart > 0) {
+        _clientSlotAnchors[k] = serverStart;
+        return serverStart;
+      }
+      if (_clientSlotAnchors[k]) return _clientSlotAnchors[k];
+      let computed = nowMs;
+      if (p?.timestampMode === 'elapsed_1h') computed = nowMs - 3600000;
+      else if (p?.timestampMode === 'custom' && p.customStartMins !== '' && p.customStartMins !== undefined && !isNaN(p.customStartMins)) {
+        computed = Math.floor(nowMs - parseFloat(p.customStartMins) * 60000);
+      }
+      _clientSlotAnchors[k] = computed;
+      if (p && typeof p === 'object') p._anchoredStart = computed;
+      return computed;
+    }
     let _previewTimerId = null;
     function _stopPreviewTimer() {
       if (_previewTimerId) { clearInterval(_previewTimerId); _previewTimerId = null; }
@@ -6044,10 +6058,8 @@
       if (p.timestampMode === 'progress' && durSec > 0) {
         if (!startAt) startAt = nowMs - Math.max(0, Math.min(Number(p.elapsedSec) || 0, durSec)) * 1000;
         if (!endAt) endAt = startAt + durSec * 1000;
-      } else if (p.timestampMode === 'elapsed_1h') {
-        if (!startAt) startAt = nowMs - 3600 * 1000;
-      } else if (p.timestampMode === 'now') {
-        if (!startAt) startAt = nowMs;
+      } else if (p.timestampMode === 'elapsed_1h' || !p.timestampMode || p.timestampMode === 'none' || p.timestampMode === 'now') {
+        if (!startAt) startAt = getStableStartAt(p.slot || 'game', p, nowMs);
       } else if (p.timestampMode === 'custom') {
         if (!startAt && p.customStartMins !== '' && p.customStartMins !== undefined && !isNaN(p.customStartMins)) {
           startAt = nowMs - parseFloat(p.customStartMins) * 60 * 1000;
@@ -6058,10 +6070,6 @@
       }
 
       const renderPreviewClock = () => {
-        if (!p.timestampMode || p.timestampMode === 'none') {
-          timeEl.innerText = '';
-          return;
-        }
         const t = Date.now();
         if (p.timestampMode === 'progress' && durSec > 0) {
           let elapsed = Math.floor((t - startAt) / 1000);
@@ -6083,7 +6091,7 @@
       };
 
       renderPreviewClock();
-      if (p.timestampMode && p.timestampMode !== 'none' && (startAt > 0 || endAt > 0)) {
+      if (startAt > 0 || endAt > 0) {
         _previewTimerId = setInterval(renderPreviewClock, 1000);
       }
 

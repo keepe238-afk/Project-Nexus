@@ -5183,7 +5183,6 @@
       const matched = matchSlotKey ? activeSlotsState[matchSlotKey] : null;
       _modalRunningSlot = matchSlotKey;
       const same = Boolean(matched);
-      const currentActiveRPC_local = matched || currentActiveRPC;
       populateDynamicPresets(game.name, same ? matched.dynamicPreset : '');
       const dynChecked = Boolean(same && matched.dynamicAbout);
       document.getElementById('modalDynamicAbout').checked = dynChecked;
@@ -5191,7 +5190,7 @@
       document.getElementById('modalSmallImg').value = (same && matched.smallImage) || '';
       document.getElementById('modalSmallText').value = (same && matched.smallText) || '';
 
-      if (same && matched_local) {
+      if (same && matched) {
         document.getElementById('modalDetails').value = matched.details || '';
         document.getElementById('modalState').value = matched.state || '';
         document.getElementById('modalPartySize').value = matched.partySize || '';

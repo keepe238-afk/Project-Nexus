@@ -1492,10 +1492,13 @@ async function buildRichPresence(client, payload, fallbackDevice, token = '', op
   const extra = {};
   if (!spotifyInfo && payload.mediaKind !== 'crunchyroll') extra.id = `nexus_${String(opts.slot || payload.slot || 'game')}`;
   if (platform && ACTIVITY_PLATFORMS.includes(platform)) extra.platform = platform;
+  const tMapGlobal = { PLAYING: 0, STREAMING: 1, LISTENING: 2, WATCHING: 3, COMPETING: 5 };
+  if (!spotifyInfo && !streamUrl) {
+    extra.type = tMapGlobal[String(payload.activityType || 'PLAYING').toUpperCase()] ?? 0;
+  }
   if ((isGameApp || (payload.slot === 'media' && isDiscordId(resolvedAppId))) && !spotifyInfo) {
     extra.application_id = resolvedAppId; // native game / streaming app profile opens when clicked
-    const tMap = { PLAYING: 0, STREAMING: 1, LISTENING: 2, WATCHING: 3, COMPETING: 5 };
-    extra.type = tMap[String(payload.activityType || 'PLAYING').toUpperCase()] ?? 0;
+    extra.type = tMapGlobal[String(payload.activityType || 'PLAYING').toUpperCase()] ?? 0;
     extra.name = String(payload.name).trim();
     if (!extra.platform) extra.platform = platform || 'desktop';
     const gwSid = getGatewaySessionId(client);

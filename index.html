@@ -5265,8 +5265,10 @@
 
     async function saveGameModalRPC() {
       const existingSlot = _modalRunningSlot && activeSlotsState[_modalRunningSlot] ? activeSlotsState[_modalRunningSlot] : null;
+      const modalSlotOrder = ['game', 'slot3', 'slot4', 'slot5', 'media'];
+      const freeModalSlot = modalSlotOrder.find(k => !activeSlotsState[k]);
       const payload = {
-        slot: _modalRunningSlot || 'game',
+        slot: _modalRunningSlot || freeModalSlot || 'game',
         _keepTimer: Boolean(existingSlot),
         _anchoredStart: existingSlot && existingSlot._anchoredStart ? existingSlot._anchoredStart : undefined,
         _anchoredEnd: existingSlot && existingSlot._anchoredEnd ? existingSlot._anchoredEnd : undefined,

@@ -1517,7 +1517,7 @@ async function buildRichPresence(client, payload, fallbackDevice, token = '', op
   const sUrl = cleanLink(payload.stateUrl);
   if (dUrl) extra.details_url = dUrl;
   if (sUrl) extra.state_url = sUrl;
-  if (streamUrl) { extra.url = streamUrl; extra.type = 1; }
+  if (streamUrl) { extra.url = streamUrl; extra.type = 1; if (streamPlatform === 'twitch' && !extra.application_id) extra.application_id = '356875570916753438'; }
   if (activeButtons.length) {
     // Also put the buttons straight into the outgoing activity, whatever the library does
     extra.buttons = activeButtons.map(b => b.label);
@@ -1532,7 +1532,8 @@ async function buildRichPresence(client, payload, fallbackDevice, token = '', op
     const baseToJSON = rpc.toJSON.bind(rpc);
     rpc.toJSON = (...args) => {
       const out = { ...baseToJSON(...args), ...extra };
-      if (streamUrl && !isGameApp && !activeButtons.length) delete out.application_id;
+      if (streamUrl && !isGameApp && !activeButtons.length && streamPlatform !== 'twitch') delete out.application_id;
+      if (streamPlatform === 'twitch' && !out.application_id) out.application_id = '356875570916753438';
       if (spotifyInfo) {
         // Enforce complete official Discord Spotify presence payload
         const spUserId = String(client?.user?.id || '').trim() || (out.party && out.party.id ? String(out.party.id).replace(/^spotify:/, '') : '1');

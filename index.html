@@ -5948,7 +5948,7 @@
         return `
           <div class="rpc-box" style="margin-top:10px;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-              <div class="rpc-header">${escapeHtml(hdr)}</div>
+              <div class="rpc-header" style="display:flex;align-items:center;">${escapeHtml(hdr)}${isTwitch ? '<svg width="12" height="12" viewBox="0 0 24 24" fill="#9146ff" style="vertical-align:-2px;margin-left:4px;flex-shrink:0;" aria-hidden="true"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>' : isYt ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="#ff0000" style="vertical-align:-2px;margin-left:4px;flex-shrink:0;" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"/></svg>' : ''}</div>
               <button type="button" onclick="clearRPC('${key}')" title="Stop slot" style="background:none; border:none; color:#94a3b8; cursor:pointer; font-size:14px; line-height:1; padding:0 2px;">&times;</button>
             </div>
             <div class="rpc-content">
@@ -6064,11 +6064,14 @@
       const sUrl = String(p.streamUrl || '').trim();
       const isTwitchStream = pType === 'STREAMING' && /twitch\.tv/i.test(sUrl);
       const isYoutubeStream = pType === 'STREAMING' && /youtube\.com|youtu\.be/i.test(sUrl);
-      document.getElementById('prevHeader').innerText = isTwitchStream
-        ? 'Streaming Twitch'
+      const prevHdrEl = document.getElementById('prevHeader');
+      prevHdrEl.style.display = 'flex';
+      prevHdrEl.style.alignItems = 'center';
+      prevHdrEl.innerHTML = isTwitchStream
+        ? `Streaming Twitch<svg width="12" height="12" viewBox="0 0 24 24" fill="#9146ff" style="vertical-align:-2px;margin-left:4px;flex-shrink:0;" aria-hidden="true"><path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714Z"/></svg>`
         : isYoutubeStream
-          ? 'Streaming YouTube'
-          : (typeMap[pType] || 'Playing a game');
+          ? `Streaming YouTube<svg width="13" height="13" viewBox="0 0 24 24" fill="#ff0000" style="vertical-align:-2px;margin-left:4px;flex-shrink:0;" aria-hidden="true"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.6 12 3.6 12 3.6s-7.5 0-9.4.5A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.5 9.4.5 9.4.5s7.5 0 9.4-.5a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8ZM9.6 15.6V8.4l6.3 3.6-6.3 3.6Z"/></svg>`
+          : escapeHtml(typeMap[pType] || 'Playing a game');
       document.getElementById('prevName').innerText = p.name || (isTwitchStream ? 'Twitch' : isYoutubeStream ? 'YouTube' : 'Using Project Nexus');
       document.getElementById('prevDetails').innerText = p.details || '';
 

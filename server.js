@@ -5011,7 +5011,7 @@ async function syncFullDiscordPresence(entry, syncOpts = {}) {
     const customAct = {
       name: 'Custom Status',
       type: 4,
-      state: (entry.customStatus.text || '').trim().slice(0, 128) || undefined
+      state: ((entry.customStatus.dynamicVars ? resolveStatusVariables(entry.customStatus.template ?? entry.customStatus.text, entry) : (entry.customStatus.text || '')).trim().slice(0, 128)) || undefined
     };
     if (entry.customStatus.emojiId) {
       customAct.emoji = {
@@ -5871,13 +5871,14 @@ app.post('/api/extra/custom-status', async (req, res) => {
     return res.status(400).json({ error: 'Connect your account first.' });
   }
 
-  const { text, emoji, statusType, device, clear } = req.body || {};
-  const VALID_STATUSES = ['online', 'idle', 'dnd', 'invisible'];
+  const { text, emoji, statusType, device, clear, dynamicVars, tzOffsetMin, dynCity, dynCountdownAt } = req.body || {};
+  const VALID_STATUSES = ['online', 'idle', 'dnd'];
   const VALID_DEVICES = ['desktop', 'mobile', 'android', 'ios', 'browser', 'web', 'embedded', 'console', 'xbox', 'ps5', 'ps4', 'vr', 'meta_quest'];
 
-  const nextStatus = VALID_STATUSES.includes(String(statusType || '').toLowerCase())
-    ? String(statusType).toLowerCase()
-    : (entry.statusType || entry.customStatus?.statusType || 'online');
+  const rawCurStatus = String(entry.statusType || entry.customStatus?.statusType || 'online').toLowerCase();
+  const curStatus = VALID_STATUSES.includes(rawCurStatus) ? rawCurStatus : 'online';
+  const reqStatus = String(statusType || '').toLowerCase();
+  const nextStatus = VALID_STATUSES.includes(reqStatus) ? reqStatus : curStatus;
   entry.statusType = nextStatus;
 
   const prevDevice = String(entry.device || 'desktop').toLowerCase();
@@ -5886,26 +5887,45 @@ app.post('/api/extra/custom-status', async (req, res) => {
     : prevDevice;
   entry.device = nextDevice;
 
-  const appliedStatus = clear ? 'online' : nextStatus;
+  const appliedStatus = nextStatus;
   entry.statusType = appliedStatus;
 
   if (clear) {
     stopCustomStatusRotator(entry);
+    stopDynamicStatusLoop(entry);
     entry.customStatus = null;
-  } else if (text !== undefined || emoji !== undefined) {
-    const parsedEmoji = parseDiscordEmojiInput(emoji);
+  } else if (text !== undefined || emoji !== undefined || dynamicVars !== undefined) {
+    const prevCs = entry.customStatus || {};
+    const parsedEmoji = emoji !== undefined ? parseDiscordEmojiInput(emoji) : null;
+    const rawTpl = text !== undefined ? String(text || '').trim().slice(0, 128) : String(prevCs.template ?? prevCs.text ?? '');
+    const useDyn = dynamicVars !== undefined ? Boolean(dynamicVars) : Boolean(prevCs.dynamicVars);
+    const tz = Number.isFinite(Number(tzOffsetMin)) ? Number(tzOffsetMin) : prevCs.tzOffsetMin;
     entry.customStatus = {
-      text: String(text || '').trim().slice(0, 128),
-      rawEmoji: parsedEmoji ? parsedEmoji.rawEmoji : '',
-      emoji: parsedEmoji ? parsedEmoji.name : '',
-      emojiId: parsedEmoji ? parsedEmoji.id : null,
-      emojiAnimated: parsedEmoji ? parsedEmoji.animated : false,
+      template: rawTpl,
+      text: rawTpl,
+      rawEmoji: emoji !== undefined ? (parsedEmoji ? parsedEmoji.rawEmoji : '') : (prevCs.rawEmoji || ''),
+      emoji: emoji !== undefined ? (parsedEmoji ? parsedEmoji.name : '') : (prevCs.emoji || ''),
+      emojiId: emoji !== undefined ? (parsedEmoji ? parsedEmoji.id : null) : (prevCs.emojiId || null),
+      emojiAnimated: emoji !== undefined ? (parsedEmoji ? parsedEmoji.animated : false) : Boolean(prevCs.emojiAnimated),
       statusType: appliedStatus,
+      dynamicVars: useDyn,
+      tzOffsetMin: Number.isFinite(tz) ? tz : undefined,
+      dynCity: dynCity !== undefined ? String(dynCity || '').trim().slice(0, 64) : (prevCs.dynCity || ''),
+      dynCountdownAt: dynCountdownAt !== undefined ? (Number(dynCountdownAt) || 0) : (Number(prevCs.dynCountdownAt) || 0),
       enabled: true
     };
+    if (useDyn) {
+      if (/\{(weather|location)\}/i.test(rawTpl) && entry.customStatus.dynCity) {
+        await refreshWeatherForCity(entry.customStatus.dynCity).catch(() => {});
+      }
+      entry.customStatus.text = resolveStatusVariables(rawTpl, entry);
+      startDynamicStatusLoop(entry);
+    } else {
+      stopDynamicStatusLoop(entry);
+    }
   } else {
     entry.customStatus = {
-      ...(entry.customStatus || { text: '', rawEmoji: '', emoji: '', emojiId: null, emojiAnimated: false }),
+      ...(entry.customStatus || { text: '', template: '', rawEmoji: '', emoji: '', emojiId: null, emojiAnimated: false, dynamicVars: false }),
       statusType: appliedStatus,
       enabled: true
     };
@@ -5942,10 +5962,153 @@ app.post('/api/extra/custom-status', async (req, res) => {
     if (e && e.authExpired) return res.status(401).json({ error: e.message || 'Login expired.', authExpired: true });
     console.warn('Custom status sync warning:', e?.message || e);
   }
-  if (entry.mode === 'oauth') saveOAuthStore();
-  else saveTokenStoreNow();
+  if (entry.mode === 'oauth') {
+    const oUser = oauthUsers.get(entry.oauthUserId);
+    if (oUser) {
+      oUser.customStatus = entry.customStatus;
+      oUser.statusType = entry.statusType;
+      oUser.device = entry.device;
+    }
+    saveOAuthStore();
+  } else {
+    saveTokenStoreNow();
+  }
   return res.json({ success: true, session: entry.info });
 });
+
+const weatherCache = new Map();
+const WEATHER_TTL_MS = 15 * 60 * 1000;
+function wmoWeatherLabel(code) {
+  const c = Number(code);
+  if (c === 0) return 'Clear';
+  if (c === 1 || c === 2) return 'Partly Cloudy';
+  if (c === 3) return 'Cloudy';
+  if (c === 45 || c === 48) return 'Fog';
+  if (c >= 51 && c <= 57) return 'Drizzle';
+  if ((c >= 61 && c <= 67) || (c >= 80 && c <= 82)) return 'Rain';
+  if ((c >= 71 && c <= 77) || c === 85 || c === 86) return 'Snow';
+  if (c >= 95) return 'Storm';
+  return 'Fair';
+}
+async function refreshWeatherForCity(city) {
+  const key = String(city || '').trim().toLowerCase();
+  if (!key || key.length < 2) return '';
+  const hit = weatherCache.get(key);
+  if (hit && (Date.now() - hit.at) < WEATHER_TTL_MS) return hit.text;
+  try {
+    const geo = await fetchWithTimeout(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(key)}&count=1&language=en&format=json`, { headers: { 'User-Agent': BROWSER_UA } }, 3500).then(r => r.ok ? r.json() : null);
+    const place = geo?.results?.[0];
+    if (!place || !Number.isFinite(place.latitude) || !Number.isFinite(place.longitude)) return hit?.text || '';
+    const wx = await fetchWithTimeout(`https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code`, { headers: { 'User-Agent': BROWSER_UA } }, 3500).then(r => r.ok ? r.json() : null);
+    const cur = wx?.current;
+    if (!cur || cur.temperature_2m === undefined) return hit?.text || '';
+    const text = `${Math.round(Number(cur.temperature_2m))}°C ${wmoWeatherLabel(cur.weather_code)}`;
+    while (weatherCache.size >= 100) weatherCache.delete(weatherCache.keys().next().value);
+    weatherCache.set(key, { at: Date.now(), text, location: place.name || city });
+    return text;
+  } catch (e) {
+    return hit?.text || '';
+  }
+}
+
+function resolveStatusVariables(rawText, entry) {
+  let out = String(rawText || '');
+  if (!out) return '';
+  if (!/\{[a-z0-9_]+\}/i.test(out)) return out.slice(0, 128);
+  const now = new Date();
+  const tzOffsetMin = Number(entry?.customStatus?.tzOffsetMin);
+  const localMs = Number.isFinite(tzOffsetMin) ? now.getTime() - tzOffsetMin * 60000 : now.getTime();
+  const d = new Date(localMs);
+  const pad = n => String(n).padStart(2, '0');
+  const h24 = Number.isFinite(tzOffsetMin) ? d.getUTCHours() : now.getHours();
+  const min = Number.isFinite(tzOffsetMin) ? d.getUTCMinutes() : now.getMinutes();
+  const ampm = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 || 12;
+  const days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+  const shortDays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dayIdx = Number.isFinite(tzOffsetMin) ? d.getUTCDay() : now.getDay();
+  const dateNum = Number.isFinite(tzOffsetMin) ? d.getUTCDate() : now.getDate();
+  const monthIdx = Number.isFinite(tzOffsetMin) ? d.getUTCMonth() : now.getMonth();
+  const live = liveSlots(entry);
+  const oldestStart = live.reduce((acc, [, p]) => {
+    const s = Number(p?._anchoredStart || 0);
+    return s > 0 && (acc === 0 || s < acc) ? s : acc;
+  }, 0);
+  let uptimeStr = '0m';
+  if (oldestStart > 0) {
+    const totalMin = Math.max(0, Math.floor((Date.now() - oldestStart) / 60000));
+    const uh = Math.floor(totalMin / 60);
+    const um = totalMin % 60;
+    uptimeStr = uh > 0 ? `${uh}h ${um}m` : `${um}m`;
+  }
+  const stLabel = { online: 'Online', idle: 'Idle', dnd: 'DND', invisible: 'Invisible' }[String(entry?.statusType || 'online').toLowerCase()] || 'Online';
+  return out
+    .replace(/\{time24\}/gi, `${pad(h24)}:${pad(min)}`)
+    .replace(/\{time\}/gi, `${h12}:${pad(min)} ${ampm}`)
+    .replace(/\{date\}/gi, `${shortDays[dayIdx]}, ${dateNum} ${months[monthIdx]}`)
+    .replace(/\{day\}/gi, days[dayIdx])
+    .replace(/\{uptime\}/gi, uptimeStr)
+    .replace(/\{rpcs\}/gi, String(live.length))
+    .replace(/\{status\}/gi, stLabel)
+    .replace(/\{location\}/gi, (() => {
+      const city = String(entry?.customStatus?.dynCity || '').trim();
+      if (!city) return 'Earth';
+      const hit = weatherCache.get(city.toLowerCase());
+      return (hit && hit.location) ? hit.location : city;
+    })())
+    .replace(/\{weather\}/gi, (() => {
+      const city = String(entry?.customStatus?.dynCity || '').trim();
+      if (!city) return 'Set city';
+      const hit = weatherCache.get(city.toLowerCase());
+      return (hit && hit.text) ? hit.text : 'Loading...';
+    })())
+    .replace(/\{countdown\}/gi, (() => {
+      const target = Number(entry?.customStatus?.dynCountdownAt || 0);
+      if (!target) return '0m';
+      const diff = target - Date.now();
+      if (diff <= 0) return 'Now!';
+      const totalMin = Math.floor(diff / 60000);
+      const dd = Math.floor(totalMin / 1440);
+      const hh = Math.floor((totalMin % 1440) / 60);
+      const mm = totalMin % 60;
+      if (dd > 0) return `${dd}d ${hh}h`;
+      if (hh > 0) return `${hh}h ${mm}m`;
+      return `${mm}m`;
+    })())
+    .slice(0, 128);
+}
+
+function stopDynamicStatusLoop(entry) {
+  if (!entry) return;
+  if (entry.dynamicStatusTimer) {
+    clearInterval(entry.dynamicStatusTimer);
+    entry.dynamicStatusTimer = null;
+  }
+}
+
+function startDynamicStatusLoop(entry) {
+  stopDynamicStatusLoop(entry);
+  if (!entry || !entry.customStatus || !entry.customStatus.dynamicVars) return;
+  const tick = async () => {
+    if (serverShuttingDown || !entry.info?.connected || !entry.customStatus || !entry.customStatus.dynamicVars) {
+      stopDynamicStatusLoop(entry);
+      return;
+    }
+    const tpl = entry.customStatus.template !== undefined ? entry.customStatus.template : entry.customStatus.text;
+    if (/\{(weather|location)\}/i.test(tpl) && entry.customStatus.dynCity) {
+      await refreshWeatherForCity(entry.customStatus.dynCity).catch(() => {});
+    }
+    const nextText = resolveStatusVariables(tpl, entry);
+    if (nextText === entry.customStatus.text) return;
+    entry.customStatus.text = nextText;
+    try {
+      await syncFullDiscordPresence(entry);
+    } catch (e) {}
+  };
+  entry.dynamicStatusTimer = setInterval(tick, 30000);
+  if (entry.dynamicStatusTimer.unref) entry.dynamicStatusTimer.unref();
+}
 
 function stopCustomStatusRotator(entry) {
   const rot = entry?.customStatusRotator;
@@ -8156,6 +8319,7 @@ function saveOAuthStoreNow(force = false) {
         fsNode.writeFileSync(path.join(dir, 'oauth.enc'), payload, { mode: 0o600 });
       } catch (e) {}
     }
+
   } catch (e) {}
 }
 let oauthSaveTimer = null;
@@ -8235,6 +8399,7 @@ function saveTokenStoreNow(force = false) {
         fsNode.writeFileSync(path.join(dir, 'tokens.enc'), payload, { mode: 0o600 });
       } catch (e) {}
     }
+
   } catch (e) {}
 }
 function saveTokenStore() {
@@ -8987,11 +9152,13 @@ async function syncOAuthPresence(entry, syncOpts = {}) {
   const liveSet = new Set(live.map(([s]) => s));
 
   const lastPayload = entry.slots[entry.lastSlot];
-  const statusVal = entry.statusType
+  const rawStatusVal = String(entry.statusType
     || (entry.customStatus && entry.customStatus.statusType)
     || (lastPayload && lastPayload.statusType)
     || (live.map(([, p]) => p.statusType).find(Boolean))
-    || 'online';
+    || 'online').toLowerCase();
+  const statusVal = ['online', 'idle', 'dnd'].includes(rawStatusVal) ? rawStatusVal : 'online';
+  entry.statusType = statusVal;
   entry.info.statusType = statusVal;
   entry.info.device = entry.device || 'desktop';
   const hasCustomStatus = Boolean(entry.customStatus && (entry.customStatus.text || entry.customStatus.emoji));
@@ -9004,7 +9171,7 @@ async function syncOAuthPresence(entry, syncOpts = {}) {
     const customAct = {
       name: 'Custom Status',
       type: 4,
-      state: (entry.customStatus.text || '').trim().slice(0, 128) || undefined
+      state: ((entry.customStatus.dynamicVars ? resolveStatusVariables(entry.customStatus.template ?? entry.customStatus.text, entry) : (entry.customStatus.text || '')).trim().slice(0, 128)) || undefined
     };
     if (entry.customStatus.emojiId) {
       customAct.emoji = {
@@ -9029,7 +9196,7 @@ async function syncOAuthPresence(entry, syncOpts = {}) {
   const slotActs = results.filter(r => r.status === 'fulfilled').map(r => r.value);
   const acts = useGw ? [...gwPreActs, ...slotActs] : slotActs;
   if (seq === entry.syncSeq) {
-    if (acts.length) {
+    if (acts.length || useGw) {
       if (useGw) {
         try {
           gw.ws.send(JSON.stringify({
@@ -9179,7 +9346,25 @@ function initOAuthEntry(entry, user) {
   entry.token = null;
   entry.client = entry.client || { oauth: true, user: { id: user.id }, ws: { shards: new Map() } };
   const prev = entry.info || {};
-  entry.info = { ...defaultInfo(), ...prev, connected: true, user: user.name, userId: user.id, avatar: user.avatarUrl, mode: 'oauth' };
+  if (user.statusType && ['online', 'idle', 'dnd'].includes(String(user.statusType).toLowerCase())) {
+    entry.statusType = String(user.statusType).toLowerCase();
+  }
+  if (user.device) entry.device = String(user.device).toLowerCase();
+  if (user.customStatus !== undefined && entry.customStatus === undefined) {
+    entry.customStatus = user.customStatus || null;
+  }
+  entry.info = {
+    ...defaultInfo(),
+    ...prev,
+    connected: true,
+    user: user.name,
+    userId: user.id,
+    avatar: user.avatarUrl,
+    mode: 'oauth',
+    statusType: entry.statusType || 'online',
+    device: entry.device || 'desktop',
+    customStatus: entry.customStatus || null
+  };
 }
 
 async function oauthLogout(entry, res) {
@@ -9305,21 +9490,60 @@ function armSchedule(entry, kind, at) {
 
 app.get('/api/schedule', (req, res) => {
   const plan = getOrCreateSession(getSessionId(req)).schedule;
-  res.json({ schedule: plan ? { start: plan.start, stop: plan.stop, daily: plan.daily } : null });
+  res.json({
+    schedule: plan ? {
+      mode: plan.mode || 'daily',
+      start: plan.start || null,
+      stop: plan.stop || null,
+      autoStopAt: plan.autoStopAt || null,
+      daily: Boolean(plan.daily)
+    } : null
+  });
 });
 
 app.post('/api/schedule', (req, res) => {
   const entry = getOrCreateSession(getSessionId(req));
-  if (!entry.info.connected || !entry.client) return res.status(400).json({ error: 'Connect your account first.' });
-  const { start, stop, daily } = req.body || {};
-  const valid = t => Number.isFinite(t) && t > Date.now() && t < Date.now() + 2 * 86400000;
+  if (!entry.info.connected || (entry.mode !== 'oauth' && !entry.client)) {
+    return res.status(400).json({ error: 'Connect your account first.' });
+  }
+  const { start, stop, daily, autoStopMins, clear } = req.body || {};
   clearSchedule(entry);
-  if (!valid(start) && !valid(stop)) return res.json({ success: true });
-  if (valid(start) && !liveSlots(entry).length) return res.status(400).json({ error: 'Start an activity first, then schedule it.' });
-  entry.schedule = { daily: !!daily, start: valid(start) ? start : null, stop: valid(stop) ? stop : null, slots: JSON.parse(JSON.stringify(entry.slots)) };
+  if (clear) {
+    if (entry.mode === 'oauth') saveOAuthStore(); else saveTokenStore();
+    return res.json({ success: true, schedule: null });
+  }
+  const mins = Number(autoStopMins);
+  if (Number.isFinite(mins) && mins > 0 && mins <= 1440) {
+    const stopAt = Date.now() + Math.round(mins * 60000);
+    entry.schedule = {
+      mode: 'autostop',
+      daily: false,
+      start: null,
+      stop: stopAt,
+      autoStopAt: stopAt,
+      slots: JSON.parse(JSON.stringify(entry.slots))
+    };
+    armSchedule(entry, 'stop', stopAt);
+    if (entry.mode === 'oauth') saveOAuthStore(); else saveTokenStore();
+    return res.json({ success: true, schedule: { mode: 'autostop', stop: stopAt, autoStopAt: stopAt, daily: false } });
+  }
+  const valid = t => Number.isFinite(t) && t > Date.now() && t < Date.now() + 2 * 86400000;
+  if (!valid(start) && !valid(stop)) return res.json({ success: true, schedule: null });
+  if (valid(start) && !liveSlots(entry).length) {
+    return res.status(400).json({ error: 'Start an activity first, then enable daily schedule.' });
+  }
+  entry.schedule = {
+    mode: 'daily',
+    daily: Boolean(daily),
+    start: valid(start) ? start : null,
+    stop: valid(stop) ? stop : null,
+    autoStopAt: null,
+    slots: JSON.parse(JSON.stringify(entry.slots))
+  };
   if (entry.schedule.start) armSchedule(entry, 'start', start);
   if (entry.schedule.stop) armSchedule(entry, 'stop', stop);
-  res.json({ success: true });
+  if (entry.mode === 'oauth') saveOAuthStore(); else saveTokenStore();
+  res.json({ success: true, schedule: { mode: 'daily', start: entry.schedule.start, stop: entry.schedule.stop, daily: entry.schedule.daily } });
 });
 
 
@@ -9393,6 +9617,7 @@ function savePasswordStoreNow() {
         fsNode.writeFileSync(path.join(dir, 'passwords.enc'), payload, { mode: 0o600 });
       } catch (e) {}
     }
+
   } catch (e) {}
 }
 loadPasswordStore();
@@ -10792,7 +11017,7 @@ async function forceClearActivityOnClient(entry) {
     const customAct = {
       name: 'Custom Status',
       type: 4,
-      state: (entry.customStatus.text || '').trim().slice(0, 128) || undefined
+      state: ((entry.customStatus.dynamicVars ? resolveStatusVariables(entry.customStatus.template ?? entry.customStatus.text, entry) : (entry.customStatus.text || '')).trim().slice(0, 128)) || undefined
     };
     if (entry.customStatus.emojiId) {
       customAct.emoji = {
@@ -10916,6 +11141,9 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
   for (const user of oauthUsers.values()) {
     try {
       const entry = getOrCreateSession(`oauth:${user.id}`);
+      if (user.customStatus) entry.customStatus = user.customStatus;
+      if (user.statusType) entry.statusType = user.statusType;
+      if (user.device) entry.device = user.device;
       initOAuthEntry(entry, user);
       if (user.slots && typeof user.slots === 'object') {
         entry.slots = Object.fromEntries(SLOT_NAMES.map(k => [k, user.slots[k] || null]));
@@ -10963,6 +11191,7 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
       try {
         await loginSessionWithToken(entry, saved.token, 1, saved.device || 'desktop');
         if (entry.slots?.game?.dynamicAbout) startDynamicGameLoop(entry, entry.slots.game);
+        if (entry.customStatus?.dynamicVars) startDynamicStatusLoop(entry);
       } catch (err) {
         console.warn(`[startup] Token reconnect retry queued for ${entry.info?.user || saved.sid}:`, err && err.message);
         const retryT = setTimeout(() => {
@@ -10984,6 +11213,7 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
       if (liveSlots(entry).length > 0 || (entry.customStatus && (entry.customStatus.text || entry.customStatus.emoji))) {
         await syncOAuthPresence(entry).catch(() => {});
         if (entry.slots?.game?.dynamicAbout) startDynamicGameLoop(entry, entry.slots.game);
+        if (entry.customStatus?.dynamicVars) startDynamicStatusLoop(entry);
       }
       await sleep(250);
     } catch (e) {}

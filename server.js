@@ -3454,23 +3454,177 @@ function getDynamicPresetsForGame(gameName) {
   for (const cfg of DYNAMIC_GAME_CONFIGS) {
     if (cfg.match.test(gName)) return cfg.presets;
   }
+  // Genre-aware real dynamic presets so EVERY game in the catalog gets authentic auto-updating status
+  const n = gName.toLowerCase();
+  if (/(race|racing|drift|forza|gran turismo|need for speed|f1 |mario kart|assetto|trackmania|beamng|crew |dirt |wrc|rally|motogp|asphalt)/i.test(n)) {
+    return [
+      { id: 'live_race', label: 'Live Race (Auto-Updating)', live: true, steps: [
+        { details: 'In Garage', state: 'Tuning & Selecting Car' },
+        { details: 'Starting Grid', state: 'Qualifying Lap' },
+        { details: 'Race in Progress', state: 'Lap 1 of 3 • Fighting for Position' },
+        { details: 'Race in Progress', state: 'Lap 2 of 3 • Clean Sector' },
+        { details: 'Final Lap', state: 'Lap 3 of 3 • Pushing for P1' },
+        { details: 'Finish Line', state: 'Race Complete • Podium' }
+      ]},
+      { id: 'freeroam', label: 'Free Roam', live: false, details: 'Free Roam', state: `Cruising in ${gName}` },
+      { id: 'time_trial', label: 'Time Trial', live: false, details: 'Time Trial', state: 'Chasing Personal Best' },
+      { id: 'garage', label: 'In Garage', live: false, details: 'In Garage', state: 'Customizing Ride' }
+    ];
+  }
+  if (/(nba|nfl|nhl|mlb|wwe|ufc|madden|2k|pes|efootball|fc |fifa|tennis|golf|pga|cricket|boxing|football|soccer|baseball|basketball)/i.test(n)) {
+    return [
+      { id: 'live_sports', label: 'Live Match (Auto-Updating)', live: true, steps: [
+        { details: 'Pre-Match Lobby', state: 'Setting Up Lineup' },
+        { details: 'Match Live', state: 'Early Play • Even Score' },
+        { details: 'Match Live', state: 'Mid-Match • Momentum Building' },
+        { details: 'Match Live', state: 'Final Stretch • High Intensity' },
+        { details: 'Post-Match', state: 'Reviewing Match Stats' }
+      ]},
+      { id: 'career', label: 'Career Mode', live: false, details: 'Career Mode', state: `Season in ${gName}` },
+      { id: 'online', label: 'Online Ranked', live: false, details: 'Online Match', state: 'In Match' },
+      { id: 'training', label: 'Practice / Training', live: false, details: 'Practice Mode', state: 'Warming Up' }
+    ];
+  }
+  if (/(horror|silent hill|resident evil|outlast|fnaf|five nights|dead space|amnesia|soma|alien: isolation|visage|poppy playtime|bendy|backrooms|scp|subnautica|devour|demonologist)/i.test(n)) {
+    return [
+      { id: 'live_horror', label: 'Live Survival (Auto-Updating)', live: true, steps: [
+        { details: 'Safe Room', state: 'Checking Supplies & Notes' },
+        { details: 'Exploring Area', state: 'Searching in the Dark' },
+        { details: 'High Tension', state: 'Something Is Nearby...' },
+        { details: 'Chase Active', state: 'Running for Cover' },
+        { details: 'Objective Found', state: 'Unlocking Next Sector' }
+      ]},
+      { id: 'story', label: 'Story Run', live: false, details: 'Story Mode', state: 'Exploring the Unknown' },
+      { id: 'coop', label: 'Co-op Session', live: false, details: 'Co-op', state: 'Surviving Together' },
+      { id: 'menu', label: 'Main Menu', live: false, details: 'In Menu', state: 'Taking a Breather' }
+    ];
+  }
+  if (/(simulator|tycoon|cities|farming|truck|flight|train|rollercoaster|planet |stardew|sims|craft|build|factory|factorio|satisfactory|rimworld|oxygen|kerbal|prison)/i.test(n)) {
+    return [
+      { id: 'live_sim', label: 'Live Build (Auto-Updating)', live: true, steps: [
+        { details: 'Planning Layout', state: 'Reviewing Resources' },
+        { details: 'Under Construction', state: 'Expanding Infrastructure' },
+        { details: 'Running Smoothly', state: 'Optimizing Output' },
+        { details: 'Milestone Reached', state: 'Upgrading Next Tier' }
+      ]},
+      { id: 'sandbox', label: 'Sandbox Mode', live: false, details: 'Sandbox', state: `Building in ${gName}` },
+      { id: 'career', label: 'Career / Management', live: false, details: 'Management', state: 'Managing Operations' },
+      { id: 'menu', label: 'Main Menu', live: false, details: 'In Menu', state: 'Loading Save' }
+    ];
+  }
+  if (/(fight|smash|brawlhalla|dragon ball|guilty gear|street fighter|tekken|mortal kombat|soulcalibur|injustice|skullgirls|multiversus|naruto|jump force|ufc)/i.test(n)) {
+    return [
+      { id: 'live_fighter', label: 'Live Set (Auto-Updating)', live: true, steps: [
+        { details: 'Character Select', state: 'Picking Fighter' },
+        { details: 'Ranked Match', state: 'Round 1 • Neutral' },
+        { details: 'Ranked Match', state: 'Round 2 • Heated Exchange' },
+        { details: 'Final Round', state: 'Match Point!' },
+        { details: 'Rematch Screen', state: 'GGs • Queueing Next' }
+      ]},
+      { id: 'ranked', label: 'Ranked Versus', live: false, details: 'Ranked', state: 'Climbing the Ladder' },
+      { id: 'training', label: 'Training Lab', live: false, details: 'Practice Mode', state: 'Labbing Combos' },
+      { id: 'lobby', label: 'Online Lobby', live: false, details: 'Custom Lobby', state: 'Waiting for Challenger' }
+    ];
+  }
+  if (/(rpg|souls|witcher|skyrim|elder scrolls|persona|final fantasy|diablo|fallout|mass effect|dragon age|nier|sekiro|bloodborne|dark souls|zelda|xenoblade|octopath|metaphor|kingdom hearts|yakuza|starfield)/i.test(n)) {
+    return [
+      { id: 'live_rpg', label: 'Live Adventure (Auto-Updating)', live: true, steps: [
+        { details: 'Exploring World', state: 'Checking Quest Log' },
+        { details: 'Main Quest', state: 'Traveling to Objective' },
+        { details: 'In Combat', state: 'Fighting Enemies' },
+        { details: 'Boss Encounter', state: 'Tough Fight Ahead' },
+        { details: 'Town / Camp', state: 'Upgrading Gear & Inventory' }
+      ]},
+      { id: 'questing', label: 'Main Story', live: false, details: 'Main Quest', state: `Adventuring in ${gName}` },
+      { id: 'boss', label: 'Boss Fight', live: false, details: 'Boss Battle', state: 'Learning Patterns' },
+      { id: 'exploring', label: 'Free Exploration', live: false, details: 'Exploring', state: 'Doing Side Quests' }
+    ];
+  }
+  if (/(survival|ark |valheim|forest|raft|7 days|don't starve|dayz|scum|conan|grounded|project zomboid|green hell|long dark|stranded|unturned|state of decay)/i.test(n)) {
+    return [
+      { id: 'live_survival', label: 'Live Survival (Auto-Updating)', live: true, steps: [
+        { details: 'Base Camp', state: 'Sorting Loot & Crafting' },
+        { details: 'Gathering Run', state: 'Collecting Resources' },
+        { details: 'Exploring Biome', state: 'Searching for Rare Drops' },
+        { details: 'Danger Close', state: 'Defending Base' },
+        { details: 'Nightfall', state: 'Holding Out Until Morning' }
+      ]},
+      { id: 'building', label: 'Base Building', live: false, details: 'At Base', state: 'Expanding & Crafting' },
+      { id: 'raiding', label: 'Exploring / Looting', live: false, details: 'Expedition', state: 'Out on a Loot Run' },
+      { id: 'coop', label: 'Co-op World', live: false, details: 'Multiplayer', state: 'Surviving with Friends' }
+    ];
+  }
+  if (/(strategy|civilization|civ |total war|age of empires|starcraft|hearts of iron|europa|stellaris|crusader kings|xcom|factorio|frostpunk|company of heroes|command|chess|anno|dota|smite|heroes of)/i.test(n)) {
+    return [
+      { id: 'live_strategy', label: 'Live Campaign (Auto-Updating)', live: true, steps: [
+        { details: 'Early Game', state: 'Building Economy & Scouts' },
+        { details: 'Mid Game', state: 'Expanding Territory' },
+        { details: 'Major Battle', state: 'Commanding Units' },
+        { details: 'Late Game', state: 'Pushing for Victory' },
+        { details: 'Match Summary', state: 'Reviewing Timeline' }
+      ]},
+      { id: 'campaign', label: 'Campaign', live: false, details: 'Campaign', state: 'Planning Next Move' },
+      { id: 'skirmish', label: 'Skirmish / Multiplayer', live: false, details: 'In Match', state: 'Outplaying Opponents' },
+      { id: 'lobby', label: 'In Lobby', live: false, details: 'Lobby', state: 'Choosing Faction' }
+    ];
+  }
+  if (/(fps|shooter|strike|warfare|battlefield|shooter|sniper|doom|quake|titanfall|squad|arma|hell let loose|insurgency|ready or not|hunt: showdown|stalker|metro|bioshock|borderlands|ultrakill|gunfire|splitgate|delta force)/i.test(n)) {
+    return [
+      { id: 'live_fps', label: 'Live Match (Auto-Updating)', live: true, steps: [
+        { details: 'In Lobby', state: 'Queueing for Match' },
+        { details: 'Match Live', state: 'Warmup & Loadout' },
+        { details: 'Match Live', state: 'Mid-Match • Active Firefight' },
+        { details: 'Match Live', state: 'Clutch Round • High Stakes' },
+        { details: 'Post-Match', state: 'Scoreboard & Stats' }
+      ]},
+      { id: 'ranked', label: 'Competitive Match', live: false, details: 'Competitive', state: 'In Match' },
+      { id: 'casual', label: 'Casual / Quick Play', live: false, details: 'Quick Play', state: 'In Game' },
+      { id: 'lobby', label: 'In Lobby', live: false, details: 'In Lobby', state: 'Preparing Loadout' }
+    ];
+  }
+  if (/(rhythm|beat saber|clone hero|friday night|funkin|project sekai|muse dash|taiko|cytus|deemo|arcaea|stepmania|drum|guitar|rock band|geometry)/i.test(n)) {
+    return [
+      { id: 'live_rhythm', label: 'Live Session (Auto-Updating)', live: true, steps: [
+        { details: 'Song Select', state: 'Picking Next Chart' },
+        { details: 'Playing Chart', state: 'Chasing Full Combo' },
+        { details: 'Final Chorus', state: 'Keeping Combo Alive' },
+        { details: 'Results Screen', state: 'Checking Accuracy' }
+      ]},
+      { id: 'fc_grind', label: 'Full Combo Grind', live: false, details: 'Chasing FC', state: 'Warming Up' },
+      { id: 'multiplayer', label: 'Multiplayer Lobby', live: false, details: 'Multiplayer', state: 'In Room' }
+    ];
+  }
+  if (/(card|tcg|hearthstone|yu-gi-oh|yugioh|magic|slay the spire|balatro|gwent|runeterra|snap|poker|uno|mahjong)/i.test(n)) {
+    return [
+      { id: 'live_card', label: 'Live Match (Auto-Updating)', live: true, steps: [
+        { details: 'Deck Builder', state: 'Tweaking Deck' },
+        { details: 'In Match', state: 'Opening Hand' },
+        { details: 'In Match', state: 'Mid-Game • Setting Up Combo' },
+        { details: 'Final Turn', state: 'Calculating Lethal' },
+        { details: 'Match Complete', state: 'Queueing Next Game' }
+      ]},
+      { id: 'ranked', label: 'Ranked Ladder', live: false, details: 'Ranked', state: 'In Match' },
+      { id: 'deck', label: 'Deck Building', live: false, details: 'Deck Builder', state: 'Optimizing Strategy' }
+    ];
+  }
   return [
     {
       id: 'live_auto',
       label: 'Live Session (Auto-Updating)',
       live: true,
       steps: [
-        { details: `Playing ${gName}`, state: 'In Menu' },
-        { details: gName, state: 'Loading Session...' },
-        { details: `Playing ${gName}`, state: 'In Game' },
-        { details: `Playing ${gName}`, state: 'In Match • Active' },
-        { details: `Playing ${gName}`, state: 'In Lobby' }
+        { details: 'In Menu', state: `Starting ${gName}` },
+        { details: 'Queueing / Loading', state: 'Preparing Session' },
+        { details: 'In Game', state: 'Active Session' },
+        { details: 'In Match • Active', state: 'Playing Objectives' },
+        { details: 'Post-Match', state: 'Reviewing Summary' },
+        { details: 'In Lobby', state: 'Ready for Next Round' }
       ]
     },
-    { id: 'menu', label: 'In Main Menu', live: false, details: `Playing ${gName}`, state: 'In Menu' },
-    { id: 'ingame', label: 'In Game', live: false, details: `Playing ${gName}`, state: 'In Game' },
-    { id: 'multiplayer', label: 'Multiplayer / Co-op', live: false, details: `Playing ${gName}`, state: 'In Match' },
-    { id: 'lobby', label: 'In Lobby', live: false, details: `Playing ${gName}`, state: 'In Lobby' }
+    { id: 'menu', label: 'In Main Menu', live: false, details: 'In Menu', state: gName },
+    { id: 'ingame', label: 'In Game', live: false, details: 'In Game', state: 'Active Session' },
+    { id: 'multiplayer', label: 'Multiplayer / Co-op', live: false, details: 'Multiplayer', state: 'In Match' },
+    { id: 'lobby', label: 'In Lobby', live: false, details: 'In Lobby', state: 'Waiting for Next Game' }
   ];
 }
 
@@ -7829,9 +7983,11 @@ app.get('/games', async (req, res) => {
   const page = parseInt(req.query.page) || 1;
   const limit = 36;
 
+  // Keep ONLY games with a real Discord Application ID (17-20 digits)
+  const validGames = cachedGames.filter(g => g && /^\d{17,20}$/.test(String(g.id || '')));
   const filtered = q
-    ? cachedGames.filter(g => g.name.toLowerCase().includes(q))
-    : cachedGames;
+    ? validGames.filter(g => g.name.toLowerCase().includes(q))
+    : validGames;
 
   const start = (page - 1) * limit;
   res.json({

@@ -10555,10 +10555,11 @@ app.post('/set-rpc', async (req, res) => {
         Number(prevRpc.elapsedSec || 0) === Number(payload.elapsedSec || 0)
       ));
     if (prevRpc && !payload.restart && prevRpc._anchoredStart && !payload._anchoredStart &&
-        (sameActivity || (prevRpc.dynamicAbout && payload.dynamicAbout && prevRpc.name === payload.name))) {
+        (payload._keepTimer || sameActivity || (prevRpc.dynamicAbout && payload.dynamicAbout && prevRpc.name === payload.name))) {
       payload._anchoredStart = prevRpc._anchoredStart;
       if (prevRpc._anchoredEnd && !payload._anchoredEnd) payload._anchoredEnd = prevRpc._anchoredEnd;
     }
+    delete payload._keepTimer;
     if (!sameActivity || payload.restart) {
       delete payload._anchoredEnd;
     }

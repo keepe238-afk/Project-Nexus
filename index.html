@@ -2846,7 +2846,11 @@
 
             </details>
 
-            <button id="customBroadcastBtn" class="btn-primary" onclick="saveCustomRPC()">Broadcast Custom RPC</button>
+            <div style="display:flex; gap:10px; align-items:center;">
+              <button type="button" id="customBroadcastBtn" class="btn-primary" style="flex:1;" onclick="saveCustomRPC()">Broadcast Custom RPC</button>
+              <button type="button" id="customStopSlotBtn" class="btn-danger hidden" style="flex:1;" onclick="stopActiveCustomSlot()">Stop</button>
+              <button type="button" id="customUpdateSlotBtn" class="btn-primary hidden" style="flex:1;" onclick="saveCustomRPC()">Update</button>
+            </div>
 
             <div style="margin-top:16px; padding:16px; border-radius:16px; background:rgba(15,23,42,0.55); border:1px solid var(--border);">
               <div style="font-size:15px; font-weight:700; color:#fff; margin-bottom:12px;">Apps</div>
@@ -2864,13 +2868,6 @@
               </div>
             </div>
 
-            <div id="customRunningWrap" class="hidden" style="margin-top:14px; padding:14px; border-radius:12px; background:rgba(255,255,255,0.03); border:1px solid var(--border);">
-              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
-                <div style="font-size:14px; font-weight:600; color:#f2f3f5;">Running <span id="customRunningCount" style="font-size:12px; color:var(--text-muted); font-weight:500;">(0/5)</span></div>
-                <button type="button" id="customStopAllBtn" class="btn-sm hidden" onclick="clearRPC()">Stop all</button>
-              </div>
-              <div id="customRunningList" style="display:flex; flex-direction:column; gap:6px;"></div>
-            </div>
           </div>
 
           <!-- TAB 4: Extra Tools -->
@@ -3327,9 +3324,9 @@
                     <span class="nx-switch-track"><span class="nx-switch-thumb"></span></span>
                   </label>
                 </div>
-                <div class="field-group" style="margin-bottom:10px;">
-                  <div class="field-label">Webhook URL</div>
-                  <input type="url" id="webhookUrlInput" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" />
+                <div class="field-group" style="margin-bottom:14px;">
+                  <div class="field-label" style="font-size:12.5px; margin-bottom:6px;">Webhook URL</div>
+                  <input type="url" id="webhookUrlInput" placeholder="https://discord.com/api/webhooks/1234567890/your-webhook-token" autocomplete="off" style="width:100%; min-height:48px; padding:13px 15px; font-size:14px; font-family:'JetBrains Mono',monospace; border-radius:12px; background:rgba(7,11,20,0.92); border:1px solid rgba(76,155,255,0.28); color:#f8fafc;" />
                 </div>
                 <div style="display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:12px; font-size:12.5px; color:var(--text-muted);">
                   <label style="display:flex; align-items:center; gap:7px; cursor:pointer;"><input type="checkbox" id="whEvAutoStop" checked /> Auto-Stop triggered</label>
@@ -6359,6 +6356,7 @@
       setLocalJSON(STORAGE_KEYS.CUSTOM_DRAFT, draft);
       customSlotDrafts[activeCustomSlot] = draft;
       saveCustomSlotDrafts();
+      if (typeof syncCustomActionButtons === 'function') syncCustomActionButtons();
 
       if (document.getElementById('tabCustom').classList.contains('active')) {
         const previewDraft = {
@@ -6435,21 +6433,25 @@
         ]
       };
 
-      const btn = document.getElementById('customBroadcastBtn');
+      const isUpdating = Boolean(activeSlotsState[targetSlot] && !isGameRpcPayload(targetSlot, activeSlotsState[targetSlot]));
+      const btn = document.getElementById(isUpdating ? 'customUpdateSlotBtn' : 'customBroadcastBtn');
       if (btn) {
         btn.disabled = true;
-        btn.innerText = 'Updating Discord...';
+        btn.innerText = isUpdating ? 'Updating...' : 'Starting...';
       }
 
       const ok = await broadcastRPC(payload);
 
       if (btn) {
         btn.disabled = false;
-        btn.innerText = 'Broadcast Custom RPC';
+        btn.innerText = isUpdating ? 'Update' : 'Broadcast Custom RPC';
+      }
+      if (ok) {
+        customSlotBaselines[targetSlot] = normalizeCustomCompare(d);
+        renderProfileView();
       }
       syncCustomSlotControls();
-
-      if (ok) renderProfileView();
+      syncCustomActionButtons();
     }
 
     let rotationOn = false;
@@ -7073,6 +7075,7 @@
           ? parts.join(' ')
           : 'Each slot saves its own fields automatically. Running modes are locked on other slots.';
       }
+      if (typeof syncCustomActionButtons === 'function') syncCustomActionButtons();
     }
 
     function selectCustomSlot(nextSlot) {
@@ -7096,39 +7099,105 @@
       onCustomInput();
     }
 
-    function renderCustomRunningList() {
-      const listEl = document.getElementById('customRunningList');
-      const countEl = document.getElementById('customRunningCount');
-      const stopAllBtn = document.getElementById('customStopAllBtn');
-      if (!listEl) return;
-      const activeList = SLOT_NAMES.map((k, idx) => ({ key: k, num: idx + 1, p: activeSlotsState[k] })).filter(x => x.p);
-      const wrapEl = document.getElementById('customRunningWrap');
-      if (wrapEl) wrapEl.classList.toggle('hidden', activeList.length < 2);
-      if (countEl) countEl.textContent = `(${activeList.length}/5)`;
-      if (stopAllBtn) stopAllBtn.classList.toggle('hidden', activeList.length < 2);
-      if (activeList.length < 2) {
-        listEl.innerHTML = '';
+    const customSlotBaselines = {};
+
+    function normalizeCustomCompare(d) {
+      if (!d) return '';
+      return JSON.stringify({
+        activityType: String(d.activityType || 'PLAYING').toUpperCase(),
+        statusType: String(d.statusType || 'online').toLowerCase(),
+        platform: String(d.platform || 'desktop').toLowerCase(),
+        name: String(d.name || '').trim(),
+        details: String(d.details || '').trim(),
+        state: String(d.state || '').trim(),
+        partySize: String(d.partySize || '').trim(),
+        partyMax: String(d.partyMax || '').trim(),
+        partyId: String(d.partyId || '').trim(),
+        partySecret: String(d.partySecret || '').trim(),
+        timestampMode: String(d.timestampMode || 'none'),
+        customStartMins: String(d.customStartMins || ''),
+        customEndMins: String(d.customEndMins || ''),
+        largeImage: String(d.largeImage || '').trim(),
+        largeText: String(d.largeText || '').trim(),
+        smallImage: String(d.smallImage || '').trim(),
+        smallText: String(d.smallText || '').trim(),
+        streamUrl: String(d.streamUrl || '').trim(),
+        appId: String(d.appId || '').replace(/\D/g, ''),
+        btn1Label: String(d.btn1Label || '').trim(),
+        btn1Url: String(d.btn1Url || '').trim(),
+        btn2Label: String(d.btn2Label || '').trim(),
+        btn2Url: String(d.btn2Url || '').trim()
+      });
+    }
+
+    function payloadToBaseline(p) {
+      if (!p) return '';
+      const btns = Array.isArray(p.buttons) ? p.buttons : [];
+      return normalizeCustomCompare({
+        activityType: p.activityType,
+        statusType: p.statusType,
+        platform: p.platform,
+        name: p.name,
+        details: p.details,
+        state: p.state,
+        partySize: p.partySize,
+        partyMax: p.partyMax,
+        partyId: p.partyId,
+        partySecret: p.partySecret,
+        timestampMode: p.timestampMode === 'now' ? 'none' : p.timestampMode,
+        customStartMins: p.customStartMins,
+        customEndMins: p.customEndMins,
+        largeImage: p.largeImage,
+        largeText: p.largeText,
+        smallImage: p.smallImage,
+        smallText: p.smallText,
+        streamUrl: p.streamUrl,
+        appId: p.appId,
+        btn1Label: btns[0]?.label || '',
+        btn1Url: btns[0]?.url || '',
+        btn2Label: btns[1]?.label || '',
+        btn2Url: btns[1]?.url || ''
+      });
+    }
+
+    function syncCustomActionButtons() {
+      const startBtn = document.getElementById('customBroadcastBtn');
+      const stopBtn = document.getElementById('customStopSlotBtn');
+      const updBtn = document.getElementById('customUpdateSlotBtn');
+      if (!startBtn || !stopBtn || !updBtn) return;
+
+      const curLive = activeSlotsState[activeCustomSlot];
+      const isCustomRunning = Boolean(curLive && !isGameRpcPayload(activeCustomSlot, curLive));
+      if (!isCustomRunning) {
+        startBtn.classList.remove('hidden');
+        stopBtn.classList.add('hidden');
+        updBtn.classList.add('hidden');
         return;
       }
-      const typeLabel = { PLAYING: 'Playing', STREAMING: 'Streaming', LISTENING: 'Listening', WATCHING: 'Watching', COMPETING: 'Competing' };
-      listEl.innerHTML = activeList.map(({ key, num, p }) => {
-        const isVal = String(p.appId || '') === '700136079567675434' || /\bvalorant\b/i.test(p.name || '');
-        const apiIcon = (!isVal && key !== 'media' && /^\d{17,20}$/.test(String(p.appId || '')) && String(p.appId) !== '463151177836658699') ? `/api/app-icon/${p.appId}?size=128` : '';
-        const src = (p.largeImage || '').trim() || apiIcon || NEXUS_LOGO_URL;
-        const badge = typeLabel[String(p.activityType || 'PLAYING').toUpperCase()] || 'Playing';
-        const sub = [p.details, p.state].filter(Boolean).join(' • ');
-        const meta = [badge, p.details, p.state].filter(Boolean).join(' · ');
-        return `
-          <div style="display:flex; align-items:center; gap:10px; padding:9px 10px; border-radius:10px; background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.06);">
-            <img src="${escapeHtml(src)}" referrerpolicy="no-referrer" onerror="if(!this.dataset.triedApi&&'${apiIcon}'){this.dataset.triedApi='1';this.src='${apiIcon}';}else{this.onerror=null;this.src='${NEXUS_LOGO_URL}';}" alt="" style="width:40px; height:40px; border-radius:8px; object-fit:cover; flex-shrink:0; background:#1e1f22;" />
-            <div style="min-width:0; flex:1;">
-              <div style="font-size:13.5px; font-weight:600; color:#f2f3f5; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(p.name || 'Activity')}</div>
-              <div style="font-size:12px; color:#b5bac1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(meta)}</div>
-            </div>
-            <button type="button" class="btn-sm" style="flex-shrink:0; padding:6px 11px; font-size:12px;" onclick="clearRPC('${key}')">Stop</button>
-          </div>
-        `;
-      }).join('');
+
+      startBtn.classList.add('hidden');
+      stopBtn.classList.remove('hidden');
+
+      const baseline = customSlotBaselines[activeCustomSlot] || payloadToBaseline(curLive);
+      const current = normalizeCustomCompare(getCustomFormObject());
+      updBtn.classList.toggle('hidden', current === baseline);
+    }
+
+    async function stopActiveCustomSlot() {
+      const stopBtn = document.getElementById('customStopSlotBtn');
+      if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = 'Stopping...'; }
+      try {
+        await clearRPC(activeCustomSlot);
+        delete customSlotBaselines[activeCustomSlot];
+      } finally {
+        if (stopBtn) { stopBtn.disabled = false; stopBtn.textContent = 'Stop'; }
+        syncCustomSlotControls();
+        syncCustomActionButtons();
+      }
+    }
+
+    function renderCustomRunningList() {
+      return;
     }
 
     function renderProfileView() {

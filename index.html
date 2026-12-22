@@ -2685,7 +2685,7 @@
               <div id="customSlotLockHint" class="slot-lock-hint">Each slot saves its own fields automatically. Running modes are locked on other slots.</div>
             </div>
 
-            <div class="grid-2">
+            <div class="grid-2" id="custTopGrid">
               <div class="field-group">
                 <div class="field-label">Activity Type</div>
                 <select id="custType" onchange="onCustomInput()">
@@ -2696,7 +2696,7 @@
                   <option value="COMPETING">Competing in</option>
                 </select>
               </div>
-              <div class="field-group">
+              <div class="field-group" id="custNameGroup">
                 <div class="field-label">Activity Name *</div>
                 <input type="text" id="custName" placeholder="e.g. Visual Studio Code" oninput="onCustomInput()" />
               </div>
@@ -6259,16 +6259,23 @@
       custSyncStreamPlatformUI(platform);
       const nameEl = document.getElementById('custName');
       if (nameEl) {
-        const curName = nameEl.value.trim();
-        if (!curName || curName === 'Twitch' || curName === 'YouTube') {
-          nameEl.value = custStreamPlatform === 'youtube' ? 'YouTube' : custStreamPlatform === 'twitch' ? 'Twitch' : '';
+        if (custStreamPlatform === 'youtube') {
+          nameEl.value = 'YouTube';
+        } else if (custStreamPlatform === 'twitch') {
+          nameEl.value = 'Twitch';
+        } else if (nameEl.value.trim() === 'Twitch' || nameEl.value.trim() === 'YouTube') {
+          nameEl.value = '';
         }
       }
+      toggleStreamUrlInput();
       onCustomInput();
     }
 
     function toggleStreamUrlInput() {
       const group = document.getElementById('custStreamUrlGroup');
+      const nameGroup = document.getElementById('custNameGroup');
+      const topGrid = document.getElementById('custTopGrid');
+      const nameEl = document.getElementById('custName');
       const isStreaming = document.getElementById('custType').value === 'STREAMING';
       if (group) group.classList.toggle('hidden', !isStreaming);
       if (isStreaming) {
@@ -6276,6 +6283,12 @@
         if (/youtube\.com|youtu\.be/i.test(val)) custSyncStreamPlatformUI('youtube');
         else if (/twitch\.tv/i.test(val)) custSyncStreamPlatformUI('twitch');
         else custSyncStreamPlatformUI(custStreamPlatform || 'none');
+      }
+      const lockName = isStreaming && (custStreamPlatform === 'twitch' || custStreamPlatform === 'youtube');
+      if (nameGroup) nameGroup.classList.toggle('hidden', lockName);
+      if (topGrid) topGrid.style.gridTemplateColumns = lockName ? '1fr' : '';
+      if (lockName && nameEl) {
+        nameEl.value = custStreamPlatform === 'youtube' ? 'YouTube' : 'Twitch';
       }
     }
 

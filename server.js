@@ -161,7 +161,9 @@ function defaultInfo() {
     activeGame: null,
     activeDetails: null,
     customStatus: null,
-    afkResponder: { enabled: false, message: '' }
+    afkResponder: { enabled: false, message: '' },
+    keepOnline: false,
+    webhook: { enabled: false, url: '', events: { autoStop: true, schedule: true, rpcStart: true, rpcStop: true } }
   };
 }
 
@@ -172,6 +174,8 @@ function getOrCreateSession(sid) {
       token: null,
       client: null,
       keepAliveTimer: null,
+      keepOnline: false,
+      webhook: { enabled: false, url: '', events: { autoStop: true, schedule: true, rpcStart: true, rpcStop: true } },
       reconnecting: false,
       info: defaultInfo(),
       activeRPC: null,
@@ -6226,6 +6230,133 @@ app.post('/api/extra/status-rotator', async (req, res) => {
   return res.json({ success: true, session: entry.info });
 });
 
+function isValidDiscordWebhookUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    if (u.protocol !== 'https:') return false;
+    const hostOk = /^(?:discord\.com|discordapp\.com|canary\.discord\.com|ptb\.discord\.com)$/i.test(u.hostname);
+    return hostOk && /^\/api\/webhooks\/\d+\/[A-Za-z0-9_-]+/.test(u.pathname);
+  } catch (e) {
+    return false;
+  }
+}
+
+function sendWebhookAlert(entry, eventKey, title, description, color = 0x4c9bff) {
+  try {
+    const wh = entry && entry.webhook;
+    if (!wh || !wh.enabled || !isValidDiscordWebhookUrl(wh.url)) return;
+    if (eventKey && wh.events && wh.events[eventKey] === false) return;
+    const payload = {
+      username: 'Project Nexus',
+      embeds: [{
+        title: String(title || 'Project Nexus Alert').slice(0, 200),
+        description: String(description || '').slice(0, 1000),
+        color,
+        timestamp: new Date().toISOString(),
+        footer: { text: entry.info?.user ? `Account: ${entry.info.user}` : 'Project Nexus' }
+      }]
+    };
+    fetchWithTimeout(wh.url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }, 5000).catch(() => {});
+  } catch (e) {}
+}
+
+app.post('/api/extra/webhook', async (req, res) => {
+  const sid = getSessionId(req);
+  const entry = getOrCreateSession(sid);
+  if (!entry.info.connected || (entry.mode !== 'oauth' && !entry.client)) {
+    return res.status(400).json({ error: 'Connect your account first.' });
+  }
+  const { action, enabled, url, events } = req.body || {};
+  const cleanUrl = String(url !== undefined ? url : (entry.webhook?.url || '')).trim();
+  const prevEv = (entry.webhook && entry.webhook.events) || {};
+  const nextEv = events && typeof events === 'object' ? {
+    autoStop: events.autoStop !== undefined ? Boolean(events.autoStop) : prevEv.autoStop !== false,
+    schedule: events.schedule !== undefined ? Boolean(events.schedule) : prevEv.schedule !== false,
+    rpcStart: events.rpcStart !== undefined ? Boolean(events.rpcStart) : prevEv.rpcStart !== false,
+    rpcStop: events.rpcStop !== undefined ? Boolean(events.rpcStop) : prevEv.rpcStop !== false
+  } : {
+    autoStop: prevEv.autoStop !== false,
+    schedule: prevEv.schedule !== false,
+    rpcStart: prevEv.rpcStart !== false,
+    rpcStop: prevEv.rpcStop !== false
+  };
+
+  if (action === 'test') {
+    if (!isValidDiscordWebhookUrl(cleanUrl)) {
+      return res.status(400).json({ error: 'Enter a valid Discord webhook URL first.' });
+    }
+    try {
+      const r = await fetchWithTimeout(cleanUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: 'Project Nexus',
+          embeds: [{
+            title: 'Webhook Connected',
+            description: 'Your Discord Webhook Alerts are working! You will receive notifications here for your selected events.',
+            color: 0x10b981,
+            timestamp: new Date().toISOString(),
+            footer: { text: entry.info?.user ? `Account: ${entry.info.user}` : 'Project Nexus' }
+          }]
+        })
+      }, 6000);
+      if (!r.ok) return res.status(400).json({ error: `Discord returned ${r.status}. Check your webhook URL.` });
+      return res.json({ success: true });
+    } catch (e) {
+      return res.status(400).json({ error: 'Could not reach Discord webhook.' });
+    }
+  }
+
+  const nextEnabled = Boolean(enabled);
+  if (nextEnabled && !isValidDiscordWebhookUrl(cleanUrl)) {
+    return res.status(400).json({ error: 'Enter a valid Discord webhook URL before enabling alerts.' });
+  }
+  entry.webhook = { enabled: nextEnabled, url: cleanUrl, events: nextEv };
+  entry.info.webhook = entry.webhook;
+  if (entry.mode === 'oauth') {
+    const oUser = oauthUsers.get(entry.oauthUserId);
+    if (oUser) oUser.webhook = entry.webhook;
+    saveOAuthStore();
+  } else {
+    saveTokenStoreNow();
+  }
+  return res.json({ success: true, webhook: entry.webhook, session: entry.info });
+});
+
+app.post('/api/extra/keep-online', async (req, res) => {
+  const sid = getSessionId(req);
+  const entry = getOrCreateSession(sid);
+  if ((!entry.info.connected || !entry.client || !entry.client.user) && entry.token && entry.mode !== 'oauth') {
+    try { await loginSessionWithToken(entry, entry.token, 1, entry.device); } catch (e) {}
+  }
+  if (!entry.info.connected || (entry.mode !== 'oauth' && !entry.client)) {
+    return res.status(400).json({ error: 'Connect your account first.' });
+  }
+  const enabled = Boolean((req.body || {}).enabled);
+  entry.keepOnline = enabled;
+  entry.info.keepOnline = enabled;
+  if (entry.mode === 'oauth') {
+    const oUser = oauthUsers.get(entry.oauthUserId);
+    if (oUser) oUser.keepOnline = enabled;
+    saveOAuthStore();
+  } else {
+    saveTokenStoreNow();
+  }
+  try {
+    if (enabled) {
+      if (entry.mode === 'oauth') await syncOAuthPresence(entry);
+      else await syncFullDiscordPresence(entry);
+    }
+  } catch (e) {
+    console.warn('Keep-online sync warning:', e?.message || e);
+  }
+  return res.json({ success: true, keepOnline: enabled, session: entry.info });
+});
+
 app.post('/api/extra/afk', (req, res) => {
   const sid = getSessionId(req);
   const entry = getOrCreateSession(sid);
@@ -8371,6 +8502,8 @@ function serializeTokenSessions() {
         statusType: entry.customStatus?.statusType || 'online'
       } : null,
       afkConfig: entry.afkConfig || { enabled: false, message: '' },
+      keepOnline: Boolean(entry.keepOnline),
+      webhook: entry.webhook || null,
       rotation: entry.rotation ? {
         payloads: (entry.rotation.payloads || []).map(stripInternalFields),
         everyMs: entry.rotation.everyMs,
@@ -9163,7 +9296,7 @@ async function syncOAuthPresence(entry, syncOpts = {}) {
   entry.info.device = entry.device || 'desktop';
   const hasCustomStatus = Boolean(entry.customStatus && (entry.customStatus.text || entry.customStatus.emoji));
   const deviceHint = entry.device || (lastPayload && lastPayload.device) || 'desktop';
-  const gw = (live.length || hasCustomStatus || statusVal !== 'online' || deviceHint !== 'desktop') ? await ensureOAuthGateway(entry, user, deviceHint).catch(() => null) : null;
+  const gw = (live.length || hasCustomStatus || statusVal !== 'online' || deviceHint !== 'desktop' || entry.keepOnline) ? await ensureOAuthGateway(entry, user, deviceHint).catch(() => null) : null;
   const useGw = Boolean(gw && gw.ready && gw.ws?.readyState === 1);
 
   const gwPreActs = [];
@@ -9350,6 +9483,8 @@ function initOAuthEntry(entry, user) {
     entry.statusType = String(user.statusType).toLowerCase();
   }
   if (user.device) entry.device = String(user.device).toLowerCase();
+  if (user.keepOnline !== undefined) entry.keepOnline = Boolean(user.keepOnline);
+  if (user.webhook && typeof user.webhook === 'object') entry.webhook = user.webhook;
   if (user.customStatus !== undefined && entry.customStatus === undefined) {
     entry.customStatus = user.customStatus || null;
   }
@@ -9363,7 +9498,9 @@ function initOAuthEntry(entry, user) {
     mode: 'oauth',
     statusType: entry.statusType || 'online',
     device: entry.device || 'desktop',
-    customStatus: entry.customStatus || null
+    customStatus: entry.customStatus || null,
+    keepOnline: Boolean(entry.keepOnline),
+    webhook: entry.webhook || { enabled: false, url: '', events: { autoStop: true, schedule: true, rpcStart: true, rpcStop: true } }
   };
 }
 
@@ -9476,11 +9613,18 @@ function armSchedule(entry, kind, at) {
     const plan = entry.schedule;
     if (!plan || !entry.info.connected || !entry.client) return;
     try {
-      if (kind === 'stop') await stopEntry(entry);
-      else {
+      if (kind === 'stop') {
+        await stopEntry(entry);
+        if (plan.mode === 'autostop') {
+          sendWebhookAlert(entry, 'autoStop', 'Auto-Stop Triggered', 'Your active RPC was stopped automatically by your Auto-Stop timer.', 0xf59e0b);
+        } else {
+          sendWebhookAlert(entry, 'schedule', 'Daily Schedule Stopped', 'Your Daily Schedule stopped your active RPC.', 0xf59e0b);
+        }
+      } else {
         entry.slots = JSON.parse(JSON.stringify(plan.slots));
         refreshPrimary(entry);
         await syncFullDiscordPresence(entry);
+        sendWebhookAlert(entry, 'schedule', 'Daily Schedule Started', 'Your Daily Schedule launched your saved RPC setup.', 0x10b981);
       }
     } catch (e) { console.warn('Schedule failed:', e.message); }
     if (plan.daily && entry.schedule === plan) { plan[kind] = at + 86400000; armSchedule(entry, kind, plan[kind]); }
@@ -10991,6 +11135,9 @@ app.post('/set-rpc', async (req, res) => {
     }
 
     saveTokenStoreNow();
+    if (payload && payload.name) {
+      sendWebhookAlert(entry, 'rpcStart', 'RPC Started', `Now showing **${payload.name}** (${payload.activityType || 'PLAYING'}) on **${slotKey}**.`, 0x4c9bff);
+    }
     return res.json({
       success: true,
       session: entry.info,
@@ -11103,6 +11250,7 @@ app.post('/clear-rpc', async (req, res) => {
 
   if (entry.mode === 'oauth') saveOAuthStore();
   else saveTokenStore();
+  sendWebhookAlert(entry, 'rpcStop', 'RPC Stopped', only ? `Stopped RPC on ${only}.` : 'All active RPCs were stopped.', 0xef4444);
   res.json({
     success: true,
     session: entry.info,
@@ -11144,6 +11292,8 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
       if (user.customStatus) entry.customStatus = user.customStatus;
       if (user.statusType) entry.statusType = user.statusType;
       if (user.device) entry.device = user.device;
+      if (user.keepOnline) entry.keepOnline = true;
+      if (user.webhook) entry.webhook = user.webhook;
       initOAuthEntry(entry, user);
       if (user.slots && typeof user.slots === 'object') {
         entry.slots = Object.fromEntries(SLOT_NAMES.map(k => [k, user.slots[k] || null]));
@@ -11164,6 +11314,8 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
       if (saved.customStatus) entry.customStatus = saved.customStatus;
       if (saved.statusType) entry.statusType = saved.statusType;
       if (saved.afkConfig) entry.afkConfig = saved.afkConfig;
+      if (saved.keepOnline) { entry.keepOnline = true; if (entry.info) entry.info.keepOnline = true; }
+      if (saved.webhook) { entry.webhook = saved.webhook; if (entry.info) entry.info.webhook = saved.webhook; }
       if (!entry.info?.connected) {
         const ui = saved.userInfo || {};
         entry.info = {
@@ -11210,7 +11362,7 @@ startupRestorePromise = new Promise(resolve => setTimeout(resolve, 200)).then(as
     try {
       const entry = getOrCreateSession(`oauth:${user.id}`);
       if (entry._loggedOut || entry._kicked) continue;
-      if (liveSlots(entry).length > 0 || (entry.customStatus && (entry.customStatus.text || entry.customStatus.emoji))) {
+      if (liveSlots(entry).length > 0 || entry.keepOnline || (entry.customStatus && (entry.customStatus.text || entry.customStatus.emoji))) {
         await syncOAuthPresence(entry).catch(() => {});
         if (entry.slots?.game?.dynamicAbout) startDynamicGameLoop(entry, entry.slots.game);
         if (entry.customStatus?.dynamicVars) startDynamicStatusLoop(entry);

@@ -11136,7 +11136,7 @@ app.post('/set-rpc', async (req, res) => {
 
     saveTokenStoreNow();
     if (payload && payload.name) {
-      sendWebhookAlert(entry, 'rpcStart', 'RPC Started', `Now showing **${payload.name}** (${payload.activityType || 'PLAYING'}) on **${slotKey}**.`, 0x4c9bff);
+      sendWebhookAlert(entry, 'rpcStart', 'RPC Started', `Now showing **${payload.name}** (${payload.activityType || 'PLAYING'}) on **${slot}**.`, 0x4c9bff);
     }
     return res.json({
       success: true,

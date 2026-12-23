@@ -1563,8 +1563,8 @@
     .toast { border-radius: 14px; border: 1px solid var(--border); box-shadow: 0 5px 0 #040d22; }
     :focus-visible { outline: 3px solid #9cc6ff; outline-offset: 2px; }
     ::selection { background: #2f7df6; color: #fff; }
-    ::-webkit-scrollbar { width: 10px; height: 10px; }
-    ::-webkit-scrollbar-thumb { background: #21427a; border-radius: 10px; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-thumb { background: rgba(76, 155, 255, 0.38); border-radius: 99px; }
 
     /* ---------- glass panels and depth ---------- */
     .navbar, .auth-card, .account-bar, .preview-card, .doc, .modal-card { background: rgba(11, 28, 61, 0.7); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); box-shadow: 0 18px 44px rgba(1, 6, 20, .55), 0 4px 12px rgba(1, 6, 20, .4); }
@@ -2303,6 +2303,43 @@
     .nx-switch input:checked + .nx-switch-track .nx-switch-thumb {
       transform: translateX(24px);
       background: #ffffff;
+    }
+
+
+    /* === Mobile UI Polish (single-line navbar, single-row tabs, clean scrollbar clearance) === */
+    .games-grid {
+      padding-right: 8px !important;
+    }
+    @media (max-width: 640px) {
+      .brand-name {
+        white-space: nowrap !important;
+        font-size: 15px !important;
+        letter-spacing: -0.2px;
+      }
+      .navbar {
+        gap: 8px !important;
+        padding: 10px 12px !important;
+      }
+      .nav-right {
+        gap: 6px !important;
+        flex-shrink: 0;
+      }
+      .tabs {
+        display: flex !important;
+        flex-wrap: nowrap !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none !important;
+        gap: 4px !important;
+        padding: 4px !important;
+      }
+      .tabs::-webkit-scrollbar { display: none !important; }
+      .tab-btn {
+        white-space: nowrap !important;
+        flex: 0 0 auto !important;
+        padding: 9px 11px !important;
+        font-size: 12.5px !important;
+      }
     }
 
   </style>

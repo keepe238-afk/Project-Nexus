@@ -3796,16 +3796,31 @@ function initDynamicGamePayload(payload) {
   payload.dynamicPreset = preset.id;
   if (!payload.dynamicOnEnd) payload.dynamicOnEnd = 'new_match';
   if (!payload.dynState || typeof payload.dynState !== 'object') {
+    const startInLobby = Boolean(preset.live && (preset.br || preset.target || preset.teamKills || preset.soloKills));
+    const maxP = getRealisticPartyMax(payload.name, preset);
     payload.dynState = {
       step: 0,
       myScore: 0,
       enemyScore: 0,
       mapIdx: Math.floor(Math.random() * (preset.maps ? preset.maps.length : 1)),
-      phase: 'match'
+      phase: startInLobby ? 'lobby' : 'match',
+      lobbyText: 'In Menu',
+      afterMatchBreak: false,
+      partyMax: maxP
     };
+    if (!payload.partyMax && maxP) payload.partyMax = maxP;
   }
   applyDynamicStepToPayload(payload, preset);
   return preset;
+}
+
+function getRealisticPartyMax(gameName, preset) {
+  const n = String(gameName || '').toLowerCase();
+  if (/\bapex\b/.test(n)) return 3;
+  if (/\bfortnite\b|\bpubg\b|\bwarzone\b/.test(n)) return 4;
+  if (/\brocket\s*league\b/.test(n)) return Math.random() < 0.35 ? 2 : 3;
+  if (/\bvalorant\b|\bcounter-strike\b|\bcs2\b|\bleague\s+of\s+legends\b|\boverwatch\b|\brainbow\s+six\b|\bdota\s*2\b/.test(n)) return 5;
+  return Math.max(1, Number(preset?.partyMax) || 4);
 }
 
 function advanceDynamicGameStateRaw(payload) {
@@ -3845,18 +3860,44 @@ function advanceDynamicGameStateRaw(payload) {
       applyDynamicStepToPayload(payload, preset);
       return { changed: true };
     }
-    // new_match or rematch (pick a random different map)
+    // new_match or rematch: return to Lobby for a natural break, pick a fresh map, and allow between-game party shift
     if (onEnd === 'new_match' && !lockedMap && Array.isArray(preset.maps) && preset.maps.length > 1) {
       let nextIdx = Math.floor(Math.random() * preset.maps.length);
       if (nextIdx === st.mapIdx) nextIdx = (nextIdx + 1) % preset.maps.length;
       st.mapIdx = nextIdx;
     }
-    st.phase = 'queue';
+    const utcHour = new Date().getUTCHours();
+    const isLateNight = utcHour >= 18 && utcHour <= 23; // ~12 AM–5 AM IST
+    if (isLateNight && onEnd === 'new_match' && Math.random() < 0.28) {
+      const chill = presets.filter(p => p.live && /unrated|swiftplay|casual|aram|spike|quick/i.test(`${p.id} ${p.mode || ''}`));
+      if (chill.length) {
+        preset = chill[Math.floor(Math.random() * chill.length)];
+        payload.dynamicPreset = preset.id;
+      }
+    }
+    const pMax = getRealisticPartyMax(payload.name, preset);
+    st.partyMax = pMax;
+    if (payload.partySize && Math.random() < 0.25) {
+      const curP = Math.max(1, Number(payload.partySize) || 1);
+      const nextP = curP === 1 ? Math.min(pMax, 2) : (Math.random() < 0.5 ? Math.max(1, curP - 1) : Math.min(pMax, curP + 1));
+      payload.partySize = nextP;
+      payload.partyMax = pMax;
+    }
+    st.phase = 'lobby';
+    st.lobbyText = 'In Lobby';
+    st.afterMatchBreak = true;
     st.myScore = 0;
     st.enemyScore = 0;
     st.step = 0;
     st.brRemaining = null;
     st.brPartyAlive = null;
+    applyDynamicStepToPayload(payload, preset);
+    return { changed: true };
+  }
+
+  if (st.phase === 'lobby') {
+    st.afterMatchBreak = false;
+    st.phase = 'queue';
     applyDynamicStepToPayload(payload, preset);
     return { changed: true };
   }
@@ -3989,19 +4030,40 @@ function startDynamicGameLoop(entry, payload) {
       if (entry.dynamicGameRunId === myRunId) entry.dynamicGameRunning = false;
       return;
     }
+    const curPhase = String(payload.dynState?.phase || 'match');
     const isMatchLive = Boolean(preset.br || preset.soloKills || preset.teamKills || preset.target);
     const roll = Math.random();
+    const utcH = new Date().getUTCHours();
+    const lateNight = utcH >= 18 && utcH <= 23; // ~12 AM–5 AM IST
     let waitMs;
-    if (isMatchLive) {
-      // Unpredictable real-match pacing: quick skirmish / normal round / longer clutch or rotation
-      if (roll < 0.18) waitMs = 26000 + Math.floor(Math.random() * 14000);       // 26–40s
-      else if (roll < 0.78) waitMs = 42000 + Math.floor(Math.random() * 26000);  // 42–68s
-      else waitMs = 70000 + Math.floor(Math.random() * 35000);                   // 70–105s
+    if (curPhase === 'lobby') {
+      // Natural menu / post-match break (longer after a finished match)
+      waitMs = payload.dynState?.afterMatchBreak
+        ? (120000 + Math.floor(Math.random() * 140000))  // 2–4.3 min break
+        : (42000 + Math.floor(Math.random() * 58000));   // 42–100s before queueing
+    } else if (curPhase === 'queue') {
+      waitMs = lateNight
+        ? (45000 + Math.floor(Math.random() * 95000))    // 45s–2.3m late night
+        : (28000 + Math.floor(Math.random() * 82000));   // 28s–1.8m normal
+    } else if (curPhase === 'agent_select') {
+      waitMs = 38000 + Math.floor(Math.random() * 40000); // 38–78s
+    } else if (curPhase === 'postmatch') {
+      waitMs = 55000 + Math.floor(Math.random() * 55000); // 55–110s
+    } else if (isMatchLive && preset.target) {
+      // Round-based tactical pacing (Valorant / CS2 etc.): eco / normal / clutch
+      if (roll < 0.20) waitMs = 48000 + Math.floor(Math.random() * 24000);       // 48–72s
+      else if (roll < 0.78) waitMs = 74000 + Math.floor(Math.random() * 42000);  // 74–116s
+      else waitMs = 118000 + Math.floor(Math.random() * 42000);                  // 118–160s
+    } else if (isMatchLive) {
+      // BR / action pacing
+      if (roll < 0.20) waitMs = 32000 + Math.floor(Math.random() * 18000);       // 32–50s
+      else if (roll < 0.78) waitMs = 50000 + Math.floor(Math.random() * 32000);  // 50–82s
+      else waitMs = 82000 + Math.floor(Math.random() * 36000);                   // 82–118s
     } else {
-      // Step / exploration pacing: varied natural intervals
-      if (roll < 0.20) waitMs = 38000 + Math.floor(Math.random() * 17000);       // 38–55s
-      else if (roll < 0.80) waitMs = 58000 + Math.floor(Math.random() * 32000);  // 58–90s
-      else waitMs = 92000 + Math.floor(Math.random() * 38000);                   // 92–130s
+      // Exploration / story / sandbox pacing
+      if (roll < 0.20) waitMs = 52000 + Math.floor(Math.random() * 24000);       // 52–76s
+      else if (roll < 0.80) waitMs = 76000 + Math.floor(Math.random() * 44000);  // 76–120s
+      else waitMs = 120000 + Math.floor(Math.random() * 50000);                  // 120–170s
     }
     entry.dynamicGameTimer = setTimeout(async () => {
       entry.dynamicGameTimer = null;
